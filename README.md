@@ -22,7 +22,8 @@ qr-cert-mvp/
 │   ├── __init__.py
 │   ├── crypto.py                  # Ed25519 keygen, canonical SHA-256, JWS sign & verify
 │   ├── qr_pdf.py                  # Level-Q QR PNG, OpenCV QR decoder, monochrome A4 PDF
-│   └── ledger.py                  # SQLite WAL credential storage, scan telemetry & revocation
+│   ├── ledger.py                  # SQLite WAL credential storage, scan telemetry & revocation
+│   └── mailer.py                  # Python smtplib email dispatch (PDF + QR attachments)
 ├── docs/
 │   ├── architecture.png           # End-to-end system architecture diagram
 │   ├── qr_cert_case_study.pdf     # Executive case study, security controls & scale roadmap
@@ -46,6 +47,18 @@ streamlit run app.py
 Open `http://localhost:8501` in your browser (or scan an issued QR code to auto-verify via `http://localhost:8501/?t=<jws>`).
 
 > **Note:** On first launch, `app.py` automatically generates an Ed25519 keypair under `data/keys/` (`0o600` private key permissions) and initializes `data/credentials_ledger.db`. The `data/` directory is excluded from git via `.gitignore`.
+
+### SMTP Email Delivery (Optional)
+Certificates can be emailed directly to recipients upon generation, immediately after clicking **Download Monochrome Certificate (PDF)**, or on demand via `core/mailer.py` (`smtplib` + `EmailMessage`). Configure SMTP either in Tab 1's **SMTP Email Delivery Configuration** expander or via environment variables:
+
+```bash
+export SMTP_HOST="smtp.gmail.com"
+export SMTP_PORT="587"
+export SMTP_SECURITY="STARTTLS"   # STARTTLS | SSL | NONE
+export SMTP_USERNAME="issuer@company.com"
+export SMTP_PASSWORD="your-app-password"
+export SMTP_FROM="certifications@company.com"
+```
 
 ---
 

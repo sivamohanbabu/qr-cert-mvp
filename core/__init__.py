@@ -13,6 +13,13 @@ from .crypto import (
     verify_jws,
 )
 from .ledger import CredentialLedger
+from .mailer import (
+    EmailDispatchResult,
+    SMTPConfig,
+    build_certificate_email,
+    is_valid_email,
+    send_certificate_email,
+)
 from .qr_pdf import (
     build_verification_url,
     decode_qr_from_image_bytes,
@@ -23,9 +30,12 @@ from .qr_pdf import (
 
 __all__ = [
     "CredentialLedger",
+    "EmailDispatchResult",
     "IssuedCredentialPayload",
     "KeyPairInfo",
+    "SMTPConfig",
     "VerificationResult",
+    "build_certificate_email",
     "build_verification_url",
     "canonical_json",
     "decode_qr_from_image_bytes",
@@ -34,7 +44,9 @@ __all__ = [
     "generate_certificate_pdf",
     "generate_keypair_files",
     "generate_qr_png",
+    "is_valid_email",
     "load_keypair",
+    "send_certificate_email",
     "sha256_digest",
     "sign_credential",
     "verify_jws",

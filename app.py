@@ -17,7 +17,9 @@ if str(BASE_DIR) not in sys.path:
 
 from core import (  # noqa: E402
     CredentialLedger,
+    EmailDispatchResult,
     KeyPairInfo,
+    SMTPConfig,
     VerificationResult,
     build_verification_url,
     decode_qr_from_image_bytes,
@@ -26,6 +28,7 @@ from core import (  # noqa: E402
     generate_keypair_files,
     generate_qr_png,
     load_keypair,
+    send_certificate_email,
     sign_credential,
     verify_jws,
 )
@@ -97,6 +100,64 @@ def get_runtime_services() -> tuple[KeyPairInfo, CredentialLedger]:
     keypair = load_keypair(KEYS_DIR)
     ledger = CredentialLedger(LEDGER_DB_PATH)
     return keypair, ledger
+
+
+def get_smtp_config() -> SMTPConfig:
+    """Return active SMTPConfig initialized from environment variables or UI session state."""
+    env_cfg = SMTPConfig.from_env()
+    return SMTPConfig(
+        host=str(st.session_state.get("smtp_host", env_cfg.host)),
+        port=int(st.session_state.get("smtp_port", env_cfg.port)),
+        username=str(st.session_state.get("smtp_username", env_cfg.username)),
+        password=str(st.session_state.get("smtp_password", env_cfg.password)),
+        sender_email=str(st.session_state.get("smtp_sender", env_cfg.sender_email)),
+        security_mode=str(st.session_state.get("smtp_security", env_cfg.security_mode)),
+    )
+
+
+def dispatch_latest_email_if_enabled(
+    *,
+    trigger_label: str,
+    require_download_toggle: bool = False,
+) -> None:
+    """Send the latest issued PDF certificate via Python smtplib and save outcome."""
+    if require_download_toggle and not st.session_state.get("auto_email_on_download", False):
+        return
+    latest = st.session_state.get("latest_issued")
+    if not latest:
+        return
+
+    recipient = str(
+        st.session_state.get("email_override_recipient")
+        or latest["claims"].get("recipient_email", "")
+    )
+    include_qr = bool(st.session_state.get("email_attach_qr", True))
+    cfg = get_smtp_config()
+    result = send_certificate_email(
+        config=cfg,
+        recipient_email=recipient,
+        credential={**latest["claims"], "kid": latest["kid"], "payload_digest": latest["payload_digest"]},
+        verify_url=latest["verify_url"],
+        pdf_bytes=latest["pdf_bytes"],
+        qr_png_bytes=latest["qr_png"] if include_qr else None,
+    )
+    st.session_state["last_email_result"] = {
+        "trigger": trigger_label,
+        "result": result,
+    }
+
+
+def render_email_dispatch_banner() -> None:
+    """Display the latest SMTP email delivery result if one exists."""
+    payload = st.session_state.get("last_email_result")
+    if not payload:
+        return
+    res: EmailDispatchResult = payload["result"]
+    trigger: str = payload["trigger"]
+    if res.sent:
+        st.success(f"Email Sent ({trigger}): {res.message}")
+    else:
+        st.warning(f"Email Not Sent ({trigger}): {res.error or res.message}")
 
 
 def evaluate_credential(
@@ -367,8 +428,72 @@ def main() -> None:
                     value="http://localhost:8501",
                 )
 
+            auto_email_on_issue = st.checkbox(
+                "Auto-email signed PDF certificate to recipient immediately after generation (uses SMTP settings below)",
+                value=SMTPConfig.from_env().is_configured(),
+                key="auto_email_on_issue_chk",
+            )
+
             submitted = st.form_submit_button(
                 "Sign & Issue Credential", type="primary", width="stretch"
+            )
+
+        env_smtp = SMTPConfig.from_env()
+        with st.expander(
+            f"SMTP Email Delivery Configuration ({'Configured' if get_smtp_config().is_configured() else 'Setup Required'})",
+            expanded=False,
+        ):
+            s1, s2, s3 = st.columns([2, 1, 1])
+            s1.text_input(
+                "SMTP Host",
+                value=env_smtp.host,
+                placeholder="smtp.gmail.com or smtp.office365.com",
+                key="smtp_host",
+            )
+            s2.number_input(
+                "SMTP Port",
+                min_value=1,
+                max_value=65535,
+                value=env_smtp.port,
+                key="smtp_port",
+            )
+            s3.selectbox(
+                "Transport Security",
+                options=["STARTTLS", "SSL", "NONE"],
+                index=["STARTTLS", "SSL", "NONE"].index(env_smtp.security_mode)
+                if env_smtp.security_mode in {"STARTTLS", "SSL", "NONE"}
+                else 0,
+                key="smtp_security",
+            )
+            s4, s5, s6 = st.columns(3)
+            s4.text_input(
+                "SMTP Username",
+                value=env_smtp.username,
+                placeholder="issuer@company.com",
+                key="smtp_username",
+            )
+            s5.text_input(
+                "SMTP Password / App Password",
+                value=env_smtp.password,
+                type="password",
+                key="smtp_password",
+            )
+            s6.text_input(
+                "Sender From Email",
+                value=env_smtp.sender_email,
+                placeholder="certifications@company.com",
+                key="smtp_sender",
+            )
+            opt1, opt2 = st.columns(2)
+            opt1.checkbox(
+                "Auto-email certificate right after PDF download",
+                value=env_smtp.is_configured(),
+                key="auto_email_on_download",
+            )
+            opt2.checkbox(
+                "Attach Level-Q QR badge PNG alongside PDF",
+                value=True,
+                key="email_attach_qr",
             )
 
         if submitted:
@@ -414,6 +539,7 @@ def main() -> None:
                     expires_at=issued.expires_at,
                 )
                 st.session_state["last_base_url"] = base_url
+                st.session_state["email_override_recipient"] = issued.claims["recipient_email"]
                 st.session_state["latest_issued"] = {
                     "jti": issued.jti,
                     "kid": issued.kid,
@@ -426,11 +552,14 @@ def main() -> None:
                     "pdf_bytes": pdf_bytes,
                 }
                 st.success(f"Credential **{issued.jti}** signed with Ed25519 and recorded as ACTIVE.")
+                if auto_email_on_issue:
+                    dispatch_latest_email_if_enabled(trigger_label="Auto-send on Issue")
 
         latest = st.session_state.get("latest_issued")
         if latest:
             st.divider()
             st.markdown(f"### Issued Bundle · `{latest['jti']}`")
+            render_email_dispatch_banner()
             left, right = st.columns([1, 2])
             with left:
                 st.image(
@@ -452,7 +581,20 @@ def main() -> None:
                     mime="application/pdf",
                     type="primary",
                     width="stretch",
+                    on_click=dispatch_latest_email_if_enabled,
+                    kwargs={"trigger_label": "Post-Download Auto-Email", "require_download_toggle": True},
                 )
+                st.text_input(
+                    "Recipient Email for Certificate Delivery",
+                    key="email_override_recipient",
+                )
+                if st.button(
+                    "Email Certificate Now (SMTP)",
+                    key="send_latest_email_btn",
+                    width="stretch",
+                ):
+                    dispatch_latest_email_if_enabled(trigger_label="Manual SMTP Dispatch")
+                    st.rerun()
 
             with right:
                 st.markdown("**Verification URL (`?t=<jws>`)**")
@@ -654,6 +796,23 @@ def main() -> None:
                         mime="image/png",
                         width="stretch",
                     )
+                    if st.button(
+                        "Email PDF Certificate",
+                        key=f"email_ledger_{selected_jti}",
+                        width="stretch",
+                    ):
+                        res = send_certificate_email(
+                            config=get_smtp_config(),
+                            recipient_email=selected["recipient_email"],
+                            credential=selected,
+                            verify_url=regen_url,
+                            pdf_bytes=regen_pdf,
+                            qr_png_bytes=regen_qr,
+                        )
+                        if res.sent:
+                            st.success(res.message)
+                        else:
+                            st.warning(res.error or res.message)
                     if st.button(
                         "Load into Verify Tab",
                         key=f"load_verify_{selected_jti}",
