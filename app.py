@@ -33,6 +33,9 @@ from core import (  # noqa: E402
 DATA_DIR = BASE_DIR / "data"
 KEYS_DIR = DATA_DIR / "keys"
 LEDGER_DB_PATH = DATA_DIR / "credentials_ledger.db"
+DOCS_DIR = BASE_DIR / "docs"
+ARCH_IMG_PATH = DOCS_DIR / "architecture.png"
+CASE_STUDY_PDF_PATH = DOCS_DIR / "qr_cert_case_study.pdf"
 
 st.set_page_config(
     page_title="T&D Cryptographic Credential Authority",
@@ -717,9 +720,19 @@ def main() -> None:
                 st.rerun()
 
         st.divider()
-        st.markdown("#### Verification Pipeline")
-        st.code(
-            """1. Canonical JSON (sorted keys, UTF-8, compact separators)
+        st.markdown("#### System Architecture & Documentation")
+        if ARCH_IMG_PATH.exists():
+            st.image(
+                str(ARCH_IMG_PATH),
+                caption="T&D Cryptographic QR Certification Authority — End-to-End Architecture",
+                width="stretch",
+            )
+
+        doc_col1, doc_col2 = st.columns([2, 1])
+        with doc_col1:
+            st.markdown("#### Verification Pipeline")
+            st.code(
+                """1. Canonical JSON (sorted keys, UTF-8, compact separators)
 2. SHA-256 Digest embedded inside `digest` claim
 3. Ed25519 (EdDSA) JWS Compact Serialization -> `<header>.<payload>.<sig>`
 4. Verification URL `https://host/?t=<jws>` encoded as Level-Q QR PNG
@@ -727,8 +740,27 @@ def main() -> None:
 6. Dual-Layer Verification:
      [A] Stateless Ed25519 + SHA-256 check (detects any 1-bit payload tampering)
      [B] Real-time SQLite Ledger lookup (enforces ACTIVE vs REVOKED + scan telemetry)""",
-            language="text",
-        )
+                language="text",
+            )
+        with doc_col2:
+            st.markdown("#### Technical Case Study & Research")
+            if CASE_STUDY_PDF_PATH.exists():
+                st.download_button(
+                    "Download Case Study (PDF)",
+                    data=CASE_STUDY_PDF_PATH.read_bytes(),
+                    file_name="qr_cert_case_study.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    width="stretch",
+                )
+            st.markdown(
+                """
+- **Bernstein et al. (2011/2012):** *High-speed high-security signatures* (Ed25519)
+- **Brendel et al. (IEEE S&P 2021):** *The Provable Security of Ed25519*
+- **Jonderko & Wodo (arXiv:2607.08383):** *Secure QR Codes via EdDSA & CBOR*
+- **Standards:** RFC 8032, RFC 7515 (JWS), RFC 8037, RFC 8785 (JCS), NIST FIPS 180-4, ISO/IEC 18004, W3C VC v2.0
+                """
+            )
 
 
 if __name__ == "__main__":
